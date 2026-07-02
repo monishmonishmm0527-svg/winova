@@ -1,0 +1,23 @@
+services:
+  - type: web_service
+    name: chemstock-backend
+    env: node
+    plan: free
+    branch: main
+    buildCommand: cd backend && npm install
+    startCommand: cd backend && npm start
+    envVars:
+      - key: MONGODB_URI
+        value: ""
+        sync: false
+  - type: static_site
+    name: chemstock-frontend
+    env: node
+    plan: free
+    branch: main
+    buildCommand: cd frontend && npm install && npm run build
+    staticPublishPath: frontend/dist
+    envVars:
+      - key: VITE_API_URL
+        value: ""
+        sync: false
