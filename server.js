@@ -1,0 +1,48 @@
+const express  = require('express');
+const cors     = require('cors');
+const mongoose = require('mongoose');
+const dotenv   = require('dotenv');
+
+dotenv.config();
+
+const stockRoutes  = require('./routes/stock');
+const orderRoutes  = require('./routes/orders');
+const recipeRoutes = require('./routes/recipes');
+const authRoutes   = require('./routes/auth');
+
+const app  = express();
+const port = process.env.PORT || 4000;
+const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/chemstock';
+
+app.use(cors());
+app.use(express.json());
+
+// 🔍 INCOMING REQUEST LOGGER
+// This prints payload structures in your terminal to see exactly what fields arrive!
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/auth')) {
+    console.log(`[${req.method}] ${req.path} -> Received Payload Keys:`, Object.keys(req.body));
+  }
+  next();
+});
+
+mongoose.set('strictQuery', false);
+
+mongoose.connect(mongoUri, { useNewUrlParser: true, useUnifiedTopology: true })
+  .then(() => { console.log('✅ Connected to MongoDB'); })
+  .catch((err) => { console.warn('⚠️  MongoDB connection failed:', err.message); });
+
+// ── Routes ────────────────────────────────────────────────────────────────────
+app.use('/api/stock',   stockRoutes);
+app.use('/api/orders',  orderRoutes);
+app.use('/api/recipes', recipeRoutes);
+app.use('/api/auth',    authRoutes);   
+
+// ── Fallback handlers ─────────────────────────────────────────────────────────
+app.use((req, res) => res.status(404).json({ message: 'Endpoint not found' }));
+app.use((err, req, res, next) => {
+  console.error("🔥 Global Error Caught Stack Trace:", err);
+  res.status(500).json({ message: 'Internal server error' });
+});
+
+app.listen(port, () => console.log(`Server is running on http://localhost:${port}`));
