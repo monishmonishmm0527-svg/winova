@@ -2,18 +2,11 @@ const express = require('express');
 const Recipe = require('../models/Recipe');
 
 const router = express.Router();
+const yieldUnits = new Set(['L', 'ml', 'kg', 'g', 'pcs']);
 
 router.get('/', async (req, res, next) => {
   try {
-    let recipes = [];
-    try {
-      recipes = await Recipe.find().sort({ createdAt: -1 });
-      if (!recipes || recipes.length === 0) {
-        recipes = [];
-      }
-    } catch {
-      recipes = [];
-    }
+    const recipes = await Recipe.find().sort({ createdAt: -1 });
     res.json(recipes);
   } catch (error) {
     next(error);
@@ -25,6 +18,9 @@ router.post('/', async (req, res, next) => {
     const payload = req.body;
     if (!payload || !payload.name || !Array.isArray(payload.lines)) {
       return res.status(400).json({ message: 'Invalid recipe payload' });
+    }
+    if (payload.yieldUnit && !yieldUnits.has(payload.yieldUnit)) {
+      return res.status(400).json({ message: 'Invalid recipe yield unit' });
     }
     const recipe = await Recipe.create(payload);
     res.status(201).json(recipe);
@@ -38,9 +34,13 @@ router.patch('/:id', async (req, res, next) => {
     const recipe = await Recipe.findById(req.params.id);
     if (!recipe) return res.status(404).json({ message: 'Recipe not found' });
 
-    const { name, lines } = req.body;
+    const { name, lines, yieldUnit } = req.body;
+    if (yieldUnit !== undefined && !yieldUnits.has(yieldUnit)) {
+      return res.status(400).json({ message: 'Invalid recipe yield unit' });
+    }
     if (name) recipe.name = name;
     if (Array.isArray(lines)) recipe.lines = lines;
+    if (yieldUnit) recipe.yieldUnit = yieldUnit;
 
     await recipe.save();
     res.json(recipe);

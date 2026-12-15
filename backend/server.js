@@ -12,7 +12,7 @@ const authRoutes   = require('./routes/auth');
 
 const app  = express();
 const port = process.env.PORT || 4000;
-const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/chemstock';
+const mongoUri = process.env.MONGODB_URI;
 
 app.use(cors());
 app.use(express.json());
@@ -28,10 +28,6 @@ app.use((req, res, next) => {
 
 mongoose.set('strictQuery', false);
 
-mongoose.connect(mongoUri, { useNewUrlParser: true, useUnifiedTopology: true })
-  .then(() => { console.log('✅ Connected to MongoDB'); })
-  .catch((err) => { console.warn('⚠️  MongoDB connection failed:', err.message); });
-
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.use('/api/stock',   stockRoutes);
 app.use('/api/orders',  orderRoutes);
@@ -45,4 +41,17 @@ app.use((err, req, res, next) => {
   res.status(500).json({ message: 'Internal server error' });
 });
 
-app.listen(port, () => console.log(`Server is running on http://localhost:${port}`));
+if (!mongoUri) {
+  console.error('MONGODB_URI is required to start the backend');
+  process.exit(1);
+}
+
+mongoose.connect(mongoUri)
+  .then(() => {
+    console.log('✅ Connected to MongoDB');
+    app.listen(port, '0.0.0.0', () => console.log(`Server is listening on port ${port}`));
+  })
+  .catch((err) => {
+    console.error('⚠️  MongoDB connection failed:', err.message);
+    process.exit(1);
+  });

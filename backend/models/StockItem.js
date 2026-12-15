@@ -11,7 +11,7 @@ const stockItemSchema = new mongoose.Schema({
   supplier: { type: String, required: false, default: "" },
   minStock: { type: Number, required: true, default: 0 },
   hazard: { type: String, required: true },
-  location: { type: String, required: true }
+  location: { type: String, default: '' }
 }, { timestamps: true });
 
 module.exports = mongoose.model('StockItem', stockItemSchema);

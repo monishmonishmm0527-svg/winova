@@ -61,6 +61,21 @@ const UNIT_OPTS = {chemical:["L","ml","kg","g"],raw:["L","ml","kg","g"],bottle:[
  
 function statusOf(q,m){if(q<=0)return"out";if(q<m)return"low";return"ok";}
 function fmt(n){return Number(n).toLocaleString("en-IN",{maximumFractionDigits:2});}
+const UNIT_MEASURES = {
+  L: { dimension: "volume", factor: 1 },
+  ml: { dimension: "volume", factor: 0.001 },
+  kg: { dimension: "mass", factor: 1 },
+  g: { dimension: "mass", factor: 0.001 },
+  pcs: { dimension: "count", factor: 1 },
+  rolls: { dimension: "roll", factor: 1 },
+};
+function convertQuantity(qty, fromUnit, toUnit){
+  const from = UNIT_MEASURES[fromUnit];
+  const to = UNIT_MEASURES[toUnit];
+  const amount=Number(qty);
+  if(!from||!to||from.dimension!==to.dimension||!Number.isFinite(amount)) return null;
+  return amount*from.factor/to.factor;
+}
  
 const makeOrderId = ()=>`ORD-${Date.now().toString().slice(-6)}`;
  
@@ -97,7 +112,9 @@ export default function App(){
   const [showRecipe,setShowRecipe]=useState(false);
   const [recipeName,setRecipeName]=useState("");
   const [recipeLines,setRecipeLines]=useState([]);
+  const [recipeYieldUnit,setRecipeYieldUnit]=useState("L");
   const [recipes,setRecipes]=useState([]);
+  const [appliedRecipe,setAppliedRecipe]=useState(null);
   const [editingRecipeId,setEditingRecipeId]=useState(null);
   const [pickRSku,setPickRSku]=useState("");
   const [pickRQty,setPickRQty]=useState("");
@@ -122,7 +139,7 @@ export default function App(){
     setTimeout(()=>setToast(null),3000);
   },[]);
  
-  const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
+  const API_URL = import.meta.env.VITE_API_URL || "https://winova-wbul.onrender.com";
   const fetchJson = async (url, options) => {
     const res = await fetch(url, options);
     const contentType = res.headers.get("content-type") || "";
@@ -366,12 +383,13 @@ export default function App(){
     if(!q||q<=0) return;
     if(recipeLines.find(l=>l.stockId===pickRSku)){showToast("Already added","err");return;}
     const s=stockMap[pickRSku];
+    if(convertQuantity(q,pickRUnit,s.unit)===null){showToast(`Cannot convert ${pickRUnit} to ${s.unit}`,"err");return;}
     setRecipeLines(prev=>[...prev,{stockId:pickRSku,qty:q,unit:pickRUnit,name:s.name,unitPrice:s.unitPrice,cat:s.cat}]);
     setPickRSku(""); setPickRQty("");
   };
   const saveRecipe=async ()=>{
     if(!recipeName.trim()||recipeLines.length===0){showToast("Fill name & add items","err");return;}
-    const recipe={name:recipeName,lines:recipeLines};
+    const recipe={name:recipeName.trim(),yieldUnit:recipeYieldUnit,lines:recipeLines};
     try {
       const url = editingRecipeId ? `${API_URL}/api/recipes/${editingRecipeId}` : `${API_URL}/api/recipes`;
       const method = editingRecipeId ? 'PATCH' : 'POST';
@@ -415,6 +433,7 @@ export default function App(){
     setEditingRecipeId(recipe.id || recipe._id);
     setRecipeName(recipe.name);
     setRecipeLines(hydrateRecipeLines(recipe.lines));
+    setRecipeYieldUnit(recipe.yieldUnit || oQtyU);
     setPickRCat(recipe.lines[0]?.cat || 'chemical');
     setPickRUnit(recipe.lines[0]?.unit || 'L');
     setPickRSku('');
@@ -423,10 +442,23 @@ export default function App(){
   };
  
   // ── New order helpers ───────────────────────────────────────────────────────
-  const applyRecipe=(r)=>{
-    const base=parseFloat(oQty)||1;
-    const lines=r.lines.map(l=>({...l,qty:parseFloat((l.qty*base).toFixed(4))}));
+  const applyRecipe=(r,quantity=oQty,outputUnit=oQtyU)=>{
+    const outputQty=quantity===""?1:Number(quantity);
+    if(!Number.isFinite(outputQty)||outputQty<=0){setOLines([]);setAppliedRecipe(null);showToast("Enter a valid production quantity","err");return false;}
+    const yieldUnit=r.yieldUnit || outputUnit;
+    const multiplier=convertQuantity(outputQty,outputUnit,yieldUnit);
+    if(multiplier===null){setOLines([]);setAppliedRecipe(null);showToast(`Recipe is for ${yieldUnit}; order quantity is in ${outputUnit}`,"err");return false;}
+    const lines=[];
+    for(const line of r.lines){
+      const item=stockMap[line.stockId];
+      if(!item){setOLines([]);setAppliedRecipe(null);showToast(`Recipe material ${line.stockId} is not in stock`,"err");return false;}
+      const converted=convertQuantity(line.qty,line.unit||item.unit,item.unit);
+      if(converted===null||converted<=0){setOLines([]);setAppliedRecipe(null);showToast(`Cannot convert ${line.unit} to ${item.unit} for ${item.name}`,"err");return false;}
+      lines.push({...line,name:item.name,cat:item.cat,unitPrice:item.unitPrice,unit:item.unit,qty:Number((converted*multiplier).toFixed(6))});
+    }
     setOLines(lines);
+    setAppliedRecipe(r);
+    return true;
   };
   const lineOk=(l)=>{ const s=stockMap[l.stockId]; return s&&s.qty>=l.qty; };
   const allOk = oLines.length>0&&oLines.every(lineOk);
@@ -437,10 +469,13 @@ export default function App(){
     if(!s) return;
     const q=parseFloat(selPickQty); if(!q||q<=0) return;
     if(oLines.find(l=>l.stockId===selPickSku)){showToast("Already added","err");return;}
-    setOLines(prev=>[...prev,{stockId:selPickSku,qty:q,unit:selPickUnit,name:s.name,unitPrice:s.unitPrice,cat:s.cat}]);
+    const converted=convertQuantity(q,selPickUnit,s.unit);
+    if(converted===null){showToast(`Cannot convert ${selPickUnit} to ${s.unit}`,"err");return;}
+    setAppliedRecipe(null);
+    setOLines(prev=>[...prev,{stockId:selPickSku,qty:Number(converted.toFixed(6)),unit:s.unit,name:s.name,unitPrice:s.unitPrice,cat:s.cat}]);
     setSelPickSku(""); setSelPickQty("");
   };
-  const removeOLine=(sid)=>setOLines(prev=>prev.filter(l=>l.stockId!==sid));
+  const removeOLine=(sid)=>{setAppliedRecipe(null);setOLines(prev=>prev.filter(l=>l.stockId!==sid));};
  
   const [selPickCat,setSelPickCat]=useState("chemical");
   const [selPickSku,setSelPickSku]=useState("");
@@ -471,7 +506,7 @@ export default function App(){
         return {...s,qty:Math.max(0,s.qty-l.qty)};
       }));
       setOrders(prev=>[saved,...prev]);
-      setOComp("");setOProd("");setOBatch("");setOType("");setOQty("");setOLines([]);setOStep(1);setOErr("");
+      setOComp("");setOProd("");setOBatch("");setOType("");setOQty("");setOLines([]);setAppliedRecipe(null);setOStep(1);setOErr("");
       setPage("orders");
       showToast(`${id} created — stock updated!`);
     } catch (error) {
@@ -870,7 +905,7 @@ export default function App(){
         <div style={{fontSize:11,color:"#4a5578",marginTop:2}}>Step {oStep} of 2 — {oStep===1?"Order details":"Materials & stock check"}</div>
       </div>
       <div style={{display:"flex",gap:6,alignItems:"center"}}>
-        <button className="btn-p btn-sm" onClick={()=>{setShowRecipe(true);setRecipeName("");setRecipeLines([]);setEditingRecipeId(null);setPickRSku("");setPickRQty("");setPickRUnit("L");setPickRCat("chemical");}}>+ Save Product Recipe</button>
+        <button className="btn-p btn-sm" onClick={()=>{setShowRecipe(true);setRecipeName("");setRecipeLines([]);setEditingRecipeId(null);setRecipeYieldUnit(oQtyU);setPickRSku("");setPickRQty("");setPickRUnit("L");setPickRCat("chemical");}}>+ Save Product Recipe</button>
         <button className="btn-g" onClick={()=>setPage("orders")}>Cancel</button>
       </div>
     </div>
@@ -908,11 +943,11 @@ export default function App(){
           </div>
           <div>
             <label className="input-label">Total Quantity to Produce</label>
-            <input type="number" placeholder="e.g. 600" value={oQty} onChange={e=>setOQty(e.target.value)}/>
+            <input type="number" placeholder="e.g. 600" value={oQty} onChange={e=>{const value=e.target.value;setOQty(value);if(appliedRecipe)applyRecipe(appliedRecipe,value,oQtyU);}}/>
           </div>
           <div>
             <label className="input-label">Quantity Unit</label>
-            <select value={oQtyU} onChange={e=>setOQtyU(e.target.value)}>
+            <select value={oQtyU} onChange={e=>{const unit=e.target.value;setOQtyU(unit);if(appliedRecipe)applyRecipe(appliedRecipe,oQty,unit);}}>
               {["L","ml","kg","g","pcs"].map(u=><option key={u}>{u}</option>)}
             </select>
           </div>
@@ -927,7 +962,7 @@ export default function App(){
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:8,flexWrap:"wrap"}}>
               {recipes.map((r,i)=>(
                 <div key={r.id || i} style={{display:"flex",gap:8,alignItems:"center"}}>
-                  <button className="btn-g" style={{fontSize:11,padding:"6px 12px",flex:1}} onClick={()=>{applyRecipe(r);setOStep(2);}}>
+                  <button className="btn-g" style={{fontSize:11,padding:"6px 12px",flex:1}} onClick={()=>{if(applyRecipe(r))setOStep(2);}}>
                     📋 {r.name}
                   </button>
                   <button className="btn-d btn-sm" style={{whiteSpace:"nowrap"}} onClick={()=>editRecipe(r)}>
@@ -960,6 +995,7 @@ export default function App(){
           <span style={{color:"#4a5578"}}>Batch: <b style={{color:"#c5d0e8"}}>{oBatch}</b></span>
           {oType&&<span style={{color:"#4a5578"}}>Type: <b style={{color:"#c5d0e8"}}>{oType}</b></span>}
           {oQty&&<span style={{color:"#4a5578"}}>Qty: <b style={{color:"#7b90f5"}}>{oQty} {oQtyU}</b></span>}
+          {appliedRecipe&&<span style={{color:"#4a5578"}}>Recipe: <b style={{color:"#7b90f5"}}>{appliedRecipe.name}</b></span>}
         </div>
  
         {/* Add material row */}
@@ -974,7 +1010,7 @@ export default function App(){
             </div>
             <div>
               <label className="input-label">Product</label>
-              <select value={selPickSku} onChange={e=>setSelPickSku(e.target.value)}>
+              <select value={selPickSku} onChange={e=>{const id=e.target.value;setSelPickSku(id);if(id&&stockMap[id])setSelPickUnit(stockMap[id].unit);}}>
                 <option value="">— Select —</option>
                 {stock.filter(s=>s.cat===selPickCat).sort((a,b)=>a.name.localeCompare(b.name)).map(s=>(
                   <option key={s.id} value={s.id}>{s.name} (avail: {s.qty} {s.unit})</option>
@@ -1242,11 +1278,17 @@ export default function App(){
   <div className="overlay" onClick={()=>{setShowRecipe(false);setEditingRecipeId(null);}}>
     <div className="modal modal-sm" onClick={e=>e.stopPropagation()}>
       <h2 style={{fontFamily:"'Unbounded',sans-serif",fontSize:17,color:"#f0f4ff",marginBottom:4}}>{editingRecipeId ? "Edit Product Recipe" : "Save Product Recipe"}</h2>
-      <div style={{fontSize:11,color:"#4a5578",marginBottom:16}}>Define required materials for 1 unit. When applying, quantities scale to your batch size.</div>
+      <div style={{fontSize:11,color:"#4a5578",marginBottom:16}}>Define required materials for 1 output unit. Ingredient units are converted to match stock before checking or deducting.</div>
  
       <div style={{marginBottom:14}}>
         <label className="input-label">Recipe / Product Name *</label>
         <input placeholder="e.g. Hand Wash 500ml formula" value={recipeName} onChange={e=>setRecipeName(e.target.value)}/>
+      </div>
+      <div style={{marginBottom:14}}>
+        <label className="input-label">Recipe yield unit (basis for 1 recipe)</label>
+        <select value={recipeYieldUnit} onChange={e=>setRecipeYieldUnit(e.target.value)}>
+          {["L","ml","kg","g","pcs"].map(u=><option key={u}>{u}</option>)}
+        </select>
       </div>
  
       <div style={{display:"grid",gridTemplateColumns:"1fr 1.2fr 1fr 1fr auto",gap:8,alignItems:"end",marginBottom:12}}>
@@ -1258,7 +1300,7 @@ export default function App(){
         </div>
         <div>
           <label className="input-label">Material</label>
-          <select value={pickRSku} onChange={e=>setPickRSku(e.target.value)}>
+          <select value={pickRSku} onChange={e=>{const id=e.target.value;setPickRSku(id);if(id&&stockMap[id])setPickRUnit(stockMap[id].unit);}}>
             <option value="">— Select —</option>
             {stock.filter(s=>s.cat===pickRCat).sort((a,b)=>a.name.localeCompare(b.name)).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select>

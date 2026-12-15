@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? "http://localhost:4000" : "https://winova-wbul.onrender.com");
 const API = `${API_URL}/api/auth`;
 
 export default function AuthModal({

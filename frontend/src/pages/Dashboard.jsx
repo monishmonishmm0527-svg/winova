@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4000";
+const API_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? "http://localhost:4000" : "https://winova-wbul.onrender.com");
 
 export default function Dashboard({ user, onLogout }) {
+  const isAdmin = user?.role === 'Admin';
   const [staffList, setStaffList] = useState([]);
   const [showAddStaff, setShowAddStaff] = useState(false);
   const [newStaff, setNewStaff] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', role: 'Staff' });
@@ -13,14 +16,17 @@ export default function Dashboard({ user, onLogout }) {
   useEffect(() => {
     const loadDashboardData = async () => {
       try {
+        const token = localStorage.getItem('winova_token');
         const [usersRes, stockRes, ordersRes, recipesRes] = await Promise.all([
-          fetch(`${API_URL}/api/auth/users`),
+          isAdmin ? fetch(`${API_URL}/api/auth/users`, {
+            headers: { Authorization: `Bearer ${token || ''}` }
+          }) : Promise.resolve(null),
           fetch(`${API_URL}/api/stock`),
           fetch(`${API_URL}/api/orders`),
           fetch(`${API_URL}/api/recipes`)
         ]);
 
-        if (usersRes.ok) {
+        if (usersRes?.ok) {
           const users = await usersRes.json();
           setStaffList(users
             .filter(u => String(u._id || u.id) !== String(user?.id))
@@ -45,10 +51,11 @@ export default function Dashboard({ user, onLogout }) {
     };
 
     void loadDashboardData();
-  }, []);
+  }, [isAdmin, user?.id]);
 
   // Add staff member
   const handleAddStaff = async () => {
+    if (!isAdmin) return;
     if (!newStaff.firstName || !newStaff.lastName || !newStaff.email || !newStaff.password) {
       alert('Please fill all required fields');
       return;
@@ -58,7 +65,10 @@ export default function Dashboard({ user, onLogout }) {
     try {
       const response = await fetch(`${API_URL}/api/auth/register`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('winova_token') || ''}`
+        },
         body: JSON.stringify(newStaff)
       });
 
@@ -80,11 +90,15 @@ export default function Dashboard({ user, onLogout }) {
 
   // Delete staff member
   const handleDeleteStaff = async (staffId, staffEmail) => {
+    if (!isAdmin) return;
     if (!window.confirm(`Delete ${staffEmail}?`)) return;
 
     try {
       const response = await fetch(`${API_URL}/api/auth/users/${staffId}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('winova_token') || ''}`
+        }
       });
 
       if (!response.ok) {
@@ -242,7 +256,7 @@ export default function Dashboard({ user, onLogout }) {
                 [`⚠️ Low Stock Alerts (${stats.low})`, () => window.location.pathname = '/chemstock'],
                 [`📦 Pending Orders (${stats.orders})`, () => window.location.pathname = '/chemstock'],
                 [`📘 Recipes (${stats.recipes})`, () => window.location.pathname = '/chemstock'],
-                ['👥 Manage Staff', () => setShowAddStaff(true)],
+                ...(isAdmin ? [['👥 Manage Staff', () => setShowAddStaff(true)]] : []),
                 ['🚀 Open ChemiStock', () => window.location.pathname = '/chemstock']
               ].map(([label, action], i) => (
                 <button className="qa-btn" key={i} onClick={action}>
@@ -303,7 +317,7 @@ export default function Dashboard({ user, onLogout }) {
           )}
 
           {/* Add Staff Modal */}
-          {showAddStaff && (
+          {isAdmin && showAddStaff && (
             <div className="modal-overlay" onClick={() => !loading && setShowAddStaff(false)}>
               <div className="modal" onClick={(e) => e.stopPropagation()}>
                 <h2>Add New Staff Member</h2>

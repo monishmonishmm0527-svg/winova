@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "winovacbe-2026-f0a73",
     "public": "dist",
     "ignore": [
       "firebase.json",
